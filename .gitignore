@@ -1,0 +1,20 @@
+# Gradle build 輸出
+build/
+.gradle/
+
+# IDE 設定
+.idea/
+*.iml
+*.iws
+.vscode/
+*.classpath
+*.project
+*.settings/
+
+# OS 暫存檔
+.DS_Store
+Thumbs.db
+
+# 輸出的 XLSX 測試檔（不納入版控）
+output*.xlsx
+output_dist_test.xlsx

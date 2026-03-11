@@ -1,0 +1,255 @@
+plugins {
+    id 'java'
+    id 'application'
+}
+
+group = 'com.tool'
+version = '1.0.0'
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_11
+    targetCompatibility = JavaVersion.VERSION_11
+}
+
+// 確保 Java 原始碼以 UTF-8 編碼編譯（Windows 環境預設為 Big5，需明確指定）
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+// 執行時使用 UTF-8
+applicationDefaultJvmArgs = ['-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8']
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    // Apache POI - 處理 Excel XLSX 格式 (需要 poi-ooxml)
+    implementation 'org.apache.poi:poi:5.3.0'
+    implementation 'org.apache.poi:poi-ooxml:5.3.0'
+
+    // Apache Commons CSV - 解析 CSV 檔案
+    implementation 'org.apache.commons:commons-csv:1.12.0'
+
+    // SLF4J (POI 日誌依賴)
+    implementation 'org.slf4j:slf4j-simple:2.0.16'
+}
+
+application {
+    mainClass = 'com.tool.CsvToExcelConverter'
+}
+
+// 允許透過 gradle run 傳入命令列參數
+run {
+    if (project.hasProperty('args')) {
+        args project.property('args').split(',')
+    }
+}
+
+jar {
+    manifest {
+        attributes 'Main-Class': 'com.tool.CsvToExcelConverter'
+    }
+    // 打包所有依賴進 fat jar
+    from {
+        configurations.runtimeClasspath.collect {
+            it.isDirectory() ? it : zipTree(it)
+        }
+    }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+}
+
+// ─────────────────────────────────────────────────────────────────
+//  distBundle：建立自包含 JRE 的獨立發行版資料夾
+//
+//  產出位置：build/csv2excel-dist/
+//  結構：
+//    csv2excel-dist/
+//    ├── csv2excel.bat         ← Windows 啟動腳本
+//    ├── csv2excel.sh          ← Linux / macOS 啟動腳本
+//    ├── lib/
+//    │   └── csv2excel-1.0.0.jar
+//    ├── jre/                  ← jlink 精簡過的最小 Java 執行環境
+//    │   └── bin/java(.exe)
+//    └── README.txt
+// ─────────────────────────────────────────────────────────────────
+tasks.register('distBundle') {
+    group = 'distribution'
+    description = '建立含 bundled JRE 的獨立發行版（解壓即用，無需安裝 Java）'
+    dependsOn jar
+
+    doLast {
+        // ── 1. 準備輸出目錄 ──────────────────────────────────────
+        def distDir     = file("${buildDir}/csv2excel-dist")
+        def libDir      = file("${distDir}/lib")
+        def jreDir      = file("${distDir}/jre")
+
+        // 清除舊的發行版
+        if (distDir.exists()) delete distDir
+        distDir.mkdirs()
+        libDir.mkdirs()
+
+        // ── 2. 複製 Fat JAR ──────────────────────────────────────
+        def jarFile = file("${buildDir}/libs/${project.name}-${project.version}.jar")
+        copy {
+            from jarFile
+            into libDir
+        }
+        println "[distBundle] 已複製 JAR → ${libDir}"
+
+        // ── 3. 用 jlink 建立最小化 JRE ───────────────────────────
+        // 這個專案使用的 Java 模組（Apache POI + Commons CSV 都是自動模組，
+        // 只需要 java.base 等核心模組即可透過 classpath 載入）
+        def javaHome = System.getProperty('java.home')
+        // 若 java.home 指向 jre 子目錄，嘗試上層
+        def jlinkExe = "${javaHome}/bin/jlink"
+        if (org.gradle.internal.os.OperatingSystem.current().isWindows()) {
+            jlinkExe += '.exe'
+        }
+
+        def jlinkModules = [
+            'java.base',
+            'java.desktop',       // AWT/Swing（POI 部分功能需要）
+            'java.xml',           // XML 解析（POI OOXML 需要）
+            'java.logging',       // logging
+            'java.naming',        // JNDI（SLF4J 需要）
+            'jdk.unsupported',    // sun.misc.Unsafe（POI 使用）
+            'java.management',    // JMX（部分 logging 實作需要）
+        ].join(',')
+
+        println "[distBundle] 執行 jlink 建立最小化 JRE..."
+        exec {
+            commandLine jlinkExe,
+                '--module-path', "${javaHome}/jmods",
+                '--add-modules', jlinkModules,
+                '--output', jreDir.absolutePath,
+                '--strip-debug',
+                '--no-man-pages',
+                '--no-header-files',
+                '--compress=2'
+        }
+        println "[distBundle] JRE 建立完成 → ${jreDir}"
+
+        // ── 4. 產生 Windows 啟動腳本（csv2excel.bat）─────────────
+        // 注意：使用 PrintWriter 逐行寫入，避免 Groovy GString 將
+        // bat 的 %~dp0、%~1、%* 等語法誤解析為插值表達式。
+        def batScript = file("${distDir}/csv2excel.bat")
+        def jarBaseName = "${project.name}-${project.version}.jar"
+        def version = "${project.version}"
+        batScript.withPrintWriter('UTF-8') { pw ->
+            pw.println '@echo off'
+            pw.println 'chcp 65001 > nul'
+            pw.println 'setlocal'
+            pw.println 'set "SCRIPT_DIR=%~dp0"'
+            pw.println 'set "JAVA_CMD=%SCRIPT_DIR%jre\\bin\\java.exe"'
+            pw.println "set \"JAR_FILE=%SCRIPT_DIR%lib\\${jarBaseName}\""
+            pw.println ''
+            pw.println 'if "%~1"=="" ('
+            pw.println '    echo ========================================'
+            pw.println "    echo   CSV 合併轉 XLSX 工具 v${version}"
+            pw.println '    echo ========================================'
+            pw.println '    echo 使用方式：'
+            pw.println '    echo   csv2excel.bat ^<輸出.xlsx^> ^<csv1.csv^> [csv2.csv] ...'
+            pw.println '    echo.'
+            pw.println '    echo 範例：'
+            pw.println '    echo   csv2excel.bat output.xlsx 員工.csv 部門.csv 薪資.csv'
+            pw.println '    echo ========================================'
+            pw.println '    pause'
+            pw.println '    exit /b 1'
+            pw.println ')'
+            pw.println ''
+            pw.println '"%JAVA_CMD%" -Dfile.encoding=UTF-8 -jar "%JAR_FILE%" %*'
+        }
+        println "[distBundle] 已產生 csv2excel.bat"
+
+        // ── 5. 產生 Linux/macOS 啟動腳本（csv2excel.sh）──────────
+        // 同樣用 PrintWriter，避免 shell 的 $(...) 被 Groovy 解析
+        def shScript = file("${distDir}/csv2excel.sh")
+        shScript.withPrintWriter('UTF-8') { pw ->
+            pw.println '#!/bin/bash'
+            pw.println 'SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"'
+            pw.println 'JAVA_CMD="$SCRIPT_DIR/jre/bin/java"'
+            pw.println "JAR_FILE=\"\$SCRIPT_DIR/lib/${jarBaseName}\""
+            pw.println ''
+            pw.println 'if [ $# -eq 0 ]; then'
+            pw.println '    echo "用法: $(basename $0) <輸出.xlsx> <csv1.csv> [csv2.csv] ..."'
+            pw.println '    exit 1'
+            pw.println 'fi'
+            pw.println ''
+            pw.println '"$JAVA_CMD" -Dfile.encoding=UTF-8 -jar "$JAR_FILE" "$@"'
+        }
+        shScript.setExecutable(true)
+        println "[distBundle] 已產生 csv2excel.sh"
+
+
+        // ── 6. 產生 README.txt ────────────────────────────────────
+        def readme = file("${distDir}/README.txt")
+        readme.text = """\
+CSV 合併轉 XLSX 工具 v${project.version}
+======================================
+
+【使用方式】
+
+Windows：
+  csv2excel.bat <輸出.xlsx> <csv1.csv> [csv2.csv] ...
+
+Linux / macOS：
+  ./csv2excel.sh <輸出.xlsx> <csv1.csv> [csv2.csv] ...
+
+【範例】
+
+  csv2excel.bat output.xlsx 員工資料.csv 部門資料.csv 業績報表.csv
+
+【說明】
+- 每個 CSV 檔案會成為 XLSX 中的一個 Sheet
+- Sheet 名稱使用 CSV 檔名（不含副檔名）
+- 所有欄位自動調整欄寬以符合內容（支援中文全形字元）
+- 第一列自動套用標題樣式（粗體、藍色背景）
+- 支援 UTF-8 / UTF-8 BOM / UTF-16 編碼的 CSV
+
+【系統需求】
+- 不需要安裝 Java（已內建 JRE）
+- 不需要安裝 Gradle
+- 支援 Windows 10/11 x64
+
+======================================
+""".stripIndent()
+
+        // ── 7. 輸出摘要 ───────────────────────────────────────────
+        def totalSize = distDir.directorySize() / 1024 / 1024
+        println ""
+        println "═══════════════════════════════════════════"
+        println "  [distBundle] 完成！"
+        println "  位置：${distDir.absolutePath}"
+        println "  大小：約 ${totalSize.round(1)} MB"
+        println "═══════════════════════════════════════════"
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────
+//  packageZip：將 distBundle 的輸出壓縮成 zip 檔
+//  產出：build/distributions/csv2excel-dist.zip
+// ─────────────────────────────────────────────────────────────────
+tasks.register('packageZip', Zip) {
+    group = 'distribution'
+    description = '將發行版壓縮成 csv2excel-dist.zip（方便分發）'
+    dependsOn distBundle
+
+    from "${buildDir}/csv2excel-dist"
+    into "csv2excel-dist"
+    archiveFileName = "csv2excel-dist.zip"
+    destinationDirectory = file("${buildDir}/distributions")
+
+    doLast {
+        def zipFile = file("${buildDir}/distributions/csv2excel-dist.zip")
+        def sizeMB = (zipFile.length() / 1024 / 1024).round(1)
+        println ""
+        println "═══════════════════════════════════════════"
+        println "  [packageZip] 完成！"
+        println "  ZIP 位置：${zipFile.absolutePath}"
+        println "  ZIP 大小：${sizeMB} MB"
+        println "═══════════════════════════════════════════"
+    }
+}
+
+

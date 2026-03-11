@@ -1,0 +1,23 @@
+{
+  "skill_name": "csv-to-excel",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "我有三個 CSV 檔案（員工資料.csv、部門資料.csv、業績報表.csv），想用這個 Java 專案把它們合併成一個 output.xlsx，請告訴我怎麼執行，以及執行結果會長什麼樣子。",
+      "expected_output": "說明 gradlew.bat run 的執行指令、三個 CSV 各成為一個 Sheet、Sheet 名稱分別為「員工資料」「部門資料」「業績報表」、第一列為粗體藍色標題樣式、欄寬自動調整。",
+      "files": []
+    },
+    {
+      "id": 2,
+      "prompt": "我想改變標題列的背景顏色，從目前的淺藍色改成淺黃色，請告訴我要修改 CsvToExcelConverter.java 的哪個部分，以及改成什麼程式碼。",
+      "expected_output": "指出 `createHeaderStyle()` 方法中的 `IndexedColors.LIGHT_CORNFLOWER_BLUE`，並說明要改成 `IndexedColors.LIGHT_YELLOW`，同時說明 `setFillForegroundColor` 與 `setFillPattern` 的搭配使用。",
+      "files": []
+    },
+    {
+      "id": 3,
+      "prompt": "我的 CSV 檔案有些欄位的中文字顯示欄寬太窄，感覺每個中文字算的寬度不夠，想讓欄寬更寬一點，可以怎麼調整？",
+      "expected_output": "指出 `COLUMN_WIDTH_EXTRA_PADDING` 常數與 `adjustColumnWidths()` 中的 `* 1.2` 比例係數，說明可以把 1.2 調大（例如 1.5）或增加 COLUMN_WIDTH_EXTRA_PADDING 的值，並給出修改後的程式碼範例。",
+      "files": []
+    }
+  ]
+}
